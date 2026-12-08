@@ -3165,6 +3165,7 @@ dependencies = [
  "tiny_http",
  "tokio",
  "unicode-normalization",
+ "unicode-width",
  "ureq",
  "windows-sys 0.101.0",
 ]

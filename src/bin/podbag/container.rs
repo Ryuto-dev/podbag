@@ -364,23 +364,73 @@ fn human_duration(secs: u64) -> String {
     }
 }
 
-pub(crate) fn print_table<const N: usize>(header: &[&str; N], rows: &[[String; N]]) {
-    let mut widths: Vec<usize> = header.iter().map(|h| h.chars().count()).collect();
+/// The table's lines, each cell padded to its column's display width. Wide
+/// characters such as 한글 or 日本語 take two terminal columns, so cells are
+/// measured with their displayed width, not their character count.
+fn table_lines<const N: usize>(header: &[&str; N], rows: &[[String; N]]) -> Vec<String> {
+    use unicode_width::UnicodeWidthStr;
+    let mut widths: Vec<usize> = header.iter().map(|h| h.width()).collect();
     for row in rows {
         for (w, cell) in widths.iter_mut().zip(row) {
-            *w = (*w).max(cell.chars().count());
+            *w = (*w).max(cell.width());
         }
     }
-    let line = |cells: Vec<&str>| {
+    let pad = |cells: Vec<&str>| {
         let parts: Vec<String> = cells
             .iter()
             .zip(&widths)
-            .map(|(c, w)| format!("{c:<w$}"))
+            .map(|(c, w)| {
+                let mut cell = String::from(*c);
+                for _ in 0..w.saturating_sub(c.width()) {
+                    cell.push(' ');
+                }
+                cell
+            })
             .collect();
-        println!("{}", parts.join("   ").trim_end());
+        parts.join("   ").trim_end().to_string()
     };
-    line(header.to_vec());
+    let mut lines = vec![pad(header.to_vec())];
     for row in rows {
-        line(row.iter().map(String::as_str).collect());
+        lines.push(pad(row.iter().map(String::as_str).collect()));
+    }
+    lines
+}
+
+pub(crate) fn print_table<const N: usize>(header: &[&str; N], rows: &[[String; N]]) {
+    for line in table_lines(header, rows) {
+        println!("{line}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use unicode_width::UnicodeWidthStr;
+
+    #[test]
+    fn table_lines_pads_cells_by_display_width() {
+        let header = ["NAME", "IMAGE", "STATUS"];
+        let rows = [
+            [
+                "web".to_string(),
+                "busybox:latest".to_string(),
+                "Up 2 minutes".to_string(),
+            ],
+            [
+                "日本語".to_string(),
+                "alpine:3".to_string(),
+                "Exited (0)".to_string(),
+            ],
+        ];
+        let lines = table_lines(&header, &rows);
+        let column = |line: &str, cell: &str| {
+            let at = line.find(cell).expect("cell present in the line");
+            line[..at].width()
+        };
+        // 日本語 fills six columns; the ASCII row keeps every later column at
+        // the same display offset as the header.
+        assert_eq!(column(&lines[0], "STATUS"), column(&lines[2], "Exited"));
+        assert_eq!(column(&lines[0], "IMAGE"), column(&lines[2], "alpine"));
+        assert_eq!(column(&lines[0], "IMAGE"), column(&lines[1], "busybox"));
     }
 }

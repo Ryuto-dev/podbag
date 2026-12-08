@@ -420,23 +420,97 @@ fn short_digest(d: &str) -> String {
         .collect()
 }
 
-pub fn print_table<const N: usize>(header: &[&str; N], rows: &[[String; N]]) {
-    let mut widths: Vec<usize> = header.iter().map(|h| h.len()).collect();
+/// The table's lines, each cell padded to its column's display width. Wide
+/// characters such as 한글 or 日本語 take two terminal columns, so cells are
+/// measured with their displayed width, not their byte or character count.
+fn table_lines<const N: usize>(header: &[&str; N], rows: &[[String; N]]) -> Vec<String> {
+    use unicode_width::UnicodeWidthStr;
+    let mut widths: Vec<usize> = header.iter().map(|h| h.width()).collect();
     for row in rows {
         for (w, cell) in widths.iter_mut().zip(row) {
-            *w = (*w).max(cell.len());
+            *w = (*w).max(cell.width());
         }
     }
-    let line = |cells: Vec<&str>| {
+    let pad = |cells: Vec<&str>| {
         let parts: Vec<String> = cells
             .iter()
             .zip(&widths)
-            .map(|(c, w)| format!("{c:<w$}"))
+            .map(|(c, w)| {
+                let mut cell = String::from(*c);
+                for _ in 0..w.saturating_sub(c.width()) {
+                    cell.push(' ');
+                }
+                cell
+            })
             .collect();
-        println!("{}", parts.join("  ").trim_end());
+        parts.join("  ").trim_end().to_string()
     };
-    line(header.to_vec());
+    let mut lines = vec![pad(header.to_vec())];
     for row in rows {
-        line(row.iter().map(String::as_str).collect());
+        lines.push(pad(row.iter().map(String::as_str).collect()));
+    }
+    lines
+}
+
+pub fn print_table<const N: usize>(header: &[&str; N], rows: &[[String; N]]) {
+    for line in table_lines(header, rows) {
+        println!("{line}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use unicode_width::UnicodeWidthStr;
+
+    /// The column where the given cell starts, in terminal display columns.
+    fn stars_column(line: &str, cell: &str) -> usize {
+        let at = line.find(cell).expect("cell present in the line");
+        line[..at].width()
+    }
+
+    #[test]
+    fn table_lines_starts_star_counts_in_the_same_display_column() {
+        let header = ["NAME", "DESCRIPTION", "STARS", "OFFICIAL"];
+        let rows = [
+            [
+                "busybox".to_string(),
+                "A small and portable image".to_string(),
+                "2000".to_string(),
+                "[OK]".to_string(),
+            ],
+            [
+                "hangugeo".to_string(),
+                "한글 설명".to_string(),
+                "42".to_string(),
+                String::new(),
+            ],
+        ];
+        let lines = table_lines(&header, &rows);
+        let column = stars_column(&lines[0], "STARS");
+        assert_eq!(stars_column(&lines[1], "2000"), column);
+        assert_eq!(stars_column(&lines[2], "42"), column);
+    }
+
+    #[test]
+    fn table_lines_pads_a_wide_cell_to_its_display_width() {
+        let header = ["DESCRIPTION", "STARS"];
+        let rows = [["한글".to_string(), "42".to_string()]];
+        // 한글 fills two columns per character: the cell pads to the header's
+        // width (11), not to its 2 characters or its 6 bytes.
+        assert_eq!(table_lines(&header, &rows)[1], "한글         42");
+    }
+
+    #[test]
+    fn table_lines_keeps_ascii_rows_aligned_with_the_header() {
+        let header = ["NAME", "STARS"];
+        let rows = [
+            ["busybox".to_string(), "2000".to_string()],
+            ["alpine".to_string(), "9000".to_string()],
+        ];
+        assert_eq!(
+            table_lines(&header, &rows),
+            vec!["NAME     STARS", "busybox  2000", "alpine   9000"]
+        );
     }
 }

@@ -29,6 +29,7 @@ mod sandbox;
 mod service;
 #[cfg(target_os = "linux")]
 mod swarm;
+mod table;
 mod terraform;
 mod tui;
 mod volume;
